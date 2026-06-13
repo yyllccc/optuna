@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"import optuna, numpy; print\\(''optuna'', optuna.__version__\\); print\\(''numpy'', numpy.__version__\\)\")",
+      "Bash(pip install:*)",
+      "Bash(PYTHONPATH=_repro_stubs python _repro_tpe.py)",
+      "Bash(python -c \":*)",
+      "Bash(python -W error::RuntimeWarning -c \":*)",
+      "Bash(PYTHONPATH=\"F:/work/test/month6year2026/_optuna_test_shim\" python -m pytest tests/samplers_tests/tpe_tests/test_parzen_estimator.py tests/samplers_tests/tpe_tests/test_probability_distributions.py -q -p no:cacheprovider)",
+      "Bash(PYTHONPATH=\"F:/work/test/month6year2026/_optuna_test_shim\" python -m pytest tests/samplers_tests/tpe_tests/test_parzen_estimator.py tests/samplers_tests/tpe_tests/test_probability_distributions.py -q -p no:cacheprovider -W error::RuntimeWarning)",
+      "Bash(PYTHONPATH=\"F:/work/test/month6year2026/_optuna_test_shim\" python -m pytest tests/samplers_tests/tpe_tests/ -q -p no:cacheprovider)",
+      "Bash(head -c 300 git)"
+    ]
+  }
+}

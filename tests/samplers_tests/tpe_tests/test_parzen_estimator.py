@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 
 import numpy as np
@@ -10,6 +11,7 @@ from optuna.distributions import CategoricalChoiceType
 from optuna.samplers._tpe.parzen_estimator import _ParzenEstimator
 from optuna.samplers._tpe.parzen_estimator import _ParzenEstimatorParameters
 from optuna.samplers._tpe.probability_distributions import _BatchedCategoricalDistributions
+from optuna.samplers._tpe.probability_distributions import _BatchedDeterministicDistributions
 from optuna.samplers._tpe.probability_distributions import (
     _BatchedDiscreteTruncLogNormDistributions,
 )
@@ -346,3 +348,80 @@ def test_invalid_weights(weights: Callable[[int], np.ndarray]) -> None:
         _ParzenEstimator(
             {"a": np.asarray([0.0])}, {"a": distributions.FloatDistribution(-1.0, 1.0)}, parameters
         )
+
+
+@pytest.mark.parametrize(
+    "distribution",
+    [
+        distributions.FloatDistribution(5.0, 5.0),
+        distributions.FloatDistribution(3.0, 3.0, log=True),
+        distributions.IntDistribution(7, 7),
+        distributions.IntDistribution(4, 4, step=2),
+    ],
+)
+@pytest.mark.parametrize("multivariate", [True, False])
+def test_calculate_zero_width_numerical_distribution(
+    distribution: distributions.BaseDistribution, multivariate: bool
+) -> None:
+    # A numerical parameter whose search space has zero width (``low == high``) is constant.
+    # It must be modeled as a point mass instead of a degenerate truncated normal; otherwise
+    # the truncation interval collapses to a single point and divides by zero, emitting a
+    # RuntimeWarning. ``simplefilter("error", ...)`` turns that warning into a failure.
+    parameters = _ParzenEstimatorParameters(
+        prior_weight=1.0,
+        consider_magic_clip=True,
+        consider_endpoints=False,
+        weights=default_weights,
+        multivariate=multivariate,
+        categorical_distance_func={},
+    )
+    value = float(distribution.low)  # type: ignore[attr-defined]
+    observations = {"a": np.full(3, value)}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        mpe = _ParzenEstimator(observations, {"a": distribution}, parameters)
+        samples = mpe.sample(np.random.RandomState(0), 100)
+        log_pdf = mpe.log_pdf(samples)
+
+    (batched,) = mpe._mixture_distribution.distributions
+    assert isinstance(batched, _BatchedDeterministicDistributions)
+    assert batched.value == value
+    assert np.all(samples["a"] == value)
+    assert np.all(np.isfinite(log_pdf))
+
+
+def test_zero_width_parameter_does_not_affect_other_parameters() -> None:
+    # A constant (zero-width) parameter must coexist with normal parameters without emitting
+    # warnings, and must not turn the other parameters into point masses.
+    parameters = _ParzenEstimatorParameters(
+        prior_weight=1.0,
+        consider_magic_clip=True,
+        consider_endpoints=False,
+        weights=default_weights,
+        multivariate=True,
+        categorical_distance_func={},
+    )
+    search_space: dict[str, distributions.BaseDistribution] = {
+        "fixed": distributions.FloatDistribution(2.0, 2.0),
+        "x": distributions.FloatDistribution(-10.0, 10.0),
+        "k": distributions.IntDistribution(0, 10),
+    }
+    observations = {
+        "fixed": np.full(3, 2.0),
+        "x": np.array([-1.0, 0.5, 3.0]),
+        "k": np.array([1.0, 5.0, 9.0]),
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        mpe = _ParzenEstimator(observations, search_space, parameters)
+        samples = mpe.sample(np.random.RandomState(1), 100)
+        log_pdf = mpe.log_pdf(samples)
+
+    fixed_dist, x_dist, k_dist = mpe._mixture_distribution.distributions
+    assert isinstance(fixed_dist, _BatchedDeterministicDistributions)
+    assert isinstance(x_dist, _BatchedTruncNormDistributions)
+    assert isinstance(k_dist, _BatchedDiscreteTruncNormDistributions)
+    assert np.all(samples["fixed"] == 2.0)
+    assert np.all((samples["x"] >= -10.0) & (samples["x"] <= 10.0))
+    assert np.all((samples["k"] >= 0) & (samples["k"] <= 10))
+    assert np.all(np.isfinite(log_pdf))

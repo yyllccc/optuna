@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 
 from optuna.samplers._tpe.probability_distributions import _BatchedCategoricalDistributions
+from optuna.samplers._tpe.probability_distributions import _BatchedDeterministicDistributions
 from optuna.samplers._tpe.probability_distributions import _BatchedDiscreteTruncNormDistributions
 from optuna.samplers._tpe.probability_distributions import _BatchedTruncNormDistributions
 from optuna.samplers._tpe.probability_distributions import _MixtureOfProductDistribution
@@ -88,3 +89,35 @@ def test_mixture_of_product_distribution_extreme_case() -> None:
         warnings.simplefilter("ignore", RuntimeWarning)  # Ignore log(0) warnings.
         log_pdf = mixture_distribution.log_pdf(x)
     assert np.all(log_pdf[1:] < -100)
+
+
+def test_mixture_with_deterministic_distribution() -> None:
+    # A deterministic (point-mass) dimension models a zero-width numerical parameter. It must
+    # always sample its constant value and contribute a finite (log-probability 0) factor,
+    # without dividing by zero. ``simplefilter("error", ...)`` turns such warnings into a failure.
+    rng = np.random.RandomState(0)
+    mixture_distribution = _MixtureOfProductDistribution(
+        weights=np.array([0.5, 0.5]),
+        distributions=[
+            _BatchedDeterministicDistributions(value=2.5),
+            _BatchedTruncNormDistributions(
+                mu=np.array([0.0, 0.3]),
+                sigma=np.array([1.0, 1.0]),
+                low=-1.0,
+                high=1.0,
+            ),
+        ],
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        samples = mixture_distribution.sample(rng, 16)
+        log_pdf = mixture_distribution.log_pdf(samples)
+
+    assert samples.shape == (16, 2)
+    assert np.all(samples[:, 0] == 2.5)  # The deterministic dimension is constant.
+    assert np.all((samples[:, 1] >= -1.0) & (samples[:, 1] <= 1.0))
+    assert log_pdf.shape == (16,)
+    assert np.all(np.isfinite(log_pdf))
+
+    # Reproducibility.
+    assert np.all(samples == mixture_distribution.sample(np.random.RandomState(0), 16))

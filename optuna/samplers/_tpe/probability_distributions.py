@@ -42,12 +42,22 @@ class _BatchedDiscreteTruncLogNormDistributions(NamedTuple):
     step: float
 
 
+class _BatchedDeterministicDistributions(NamedTuple):
+    # NOTE(claude): Used for a numerical parameter whose search space has zero width
+    # (i.e. ``low == high``). Such a parameter is constant, so we model it as a point
+    # mass. This avoids constructing a degenerate truncated normal whose truncation
+    # interval collapses to a single point and divides by zero. ``value`` is in the
+    # original (untransformed) parameter space.
+    value: float
+
+
 _BatchedDistributions = Union[
     _BatchedCategoricalDistributions,
     _BatchedTruncNormDistributions,
     _BatchedTruncLogNormDistributions,
     _BatchedDiscreteTruncNormDistributions,
     _BatchedDiscreteTruncLogNormDistributions,
+    _BatchedDeterministicDistributions,
 ]
 
 
@@ -102,6 +112,8 @@ class _MixtureOfProductDistribution(NamedTuple):
                 assert np.isclose(cum_probs[:, -1], 1).all()
                 cum_probs[:, -1] = 1  # Avoid numerical errors.
                 ret[:, i] = np.sum(cum_probs < rnd_quantile[:, np.newaxis], axis=-1)
+            elif isinstance(d, _BatchedDeterministicDistributions):
+                ret[:, i] = d.value
             elif isinstance(d, _BatchedTruncNormDistributions):
                 numerical_dists.append(d)
                 numerical_inds.append(i)
@@ -167,6 +179,10 @@ class _MixtureOfProductDistribution(NamedTuple):
                 weighted_log_pdf += np.log(np.take_along_axis(d.weights[np.newaxis], xi, axis=-1))[
                     ..., 0
                 ]
+            elif isinstance(d, _BatchedDeterministicDistributions):
+                # A constant parameter contributes a constant factor with log-probability
+                # 0, so it does not affect the relative density across candidates.
+                pass
             elif isinstance(d, _BatchedTruncNormDistributions):
                 cont_dists.append(d)
                 x_cont.append(x[:, i])

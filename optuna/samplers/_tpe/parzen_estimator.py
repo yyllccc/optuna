@@ -11,6 +11,7 @@ from optuna.distributions import CategoricalDistribution
 from optuna.distributions import FloatDistribution
 from optuna.distributions import IntDistribution
 from optuna.samplers._tpe.probability_distributions import _BatchedCategoricalDistributions
+from optuna.samplers._tpe.probability_distributions import _BatchedDeterministicDistributions
 from optuna.samplers._tpe.probability_distributions import (
     _BatchedDiscreteTruncLogNormDistributions,
 )
@@ -171,6 +172,13 @@ class _ParzenEstimator:
         search_space: FloatDistribution | IntDistribution,
         parameters: _ParzenEstimatorParameters,
     ) -> _BatchedDistributions:
+        if search_space.low == search_space.high:
+            # The search space has zero width, so the parameter is constant. Model it as a
+            # point mass to avoid building a degenerate truncated normal whose truncation
+            # interval collapses to a single point (which divides by zero and emits a
+            # RuntimeWarning). See ``_BatchedDeterministicDistributions``.
+            return _BatchedDeterministicDistributions(value=float(search_space.low))
+
         low = search_space.low
         high = search_space.high
         if search_space.step is not None:
