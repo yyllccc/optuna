@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import warnings
 
 import numpy as np
 import pytest
@@ -346,3 +347,114 @@ def test_invalid_weights(weights: Callable[[int], np.ndarray]) -> None:
         _ParzenEstimator(
             {"a": np.asarray([0.0])}, {"a": distributions.FloatDistribution(-1.0, 1.0)}, parameters
         )
+
+
+@pytest.mark.parametrize(
+    "n_choices, dist_func, observations",
+    [
+        # Single-choice categorical with distance function: all distances are zero.
+        (1, lambda a, b: abs(a - b), np.array([0, 0, 0])),
+        # Multi-choice categorical with degenerate (all-zero) distance function.
+        (3, lambda a, b: 0.0, np.array([0, 1, 2, 0, 1])),
+        # Multi-choice where one observed choice has zero distance to all choices.
+        (3, lambda a, b: 0.0 if a == 0 else abs(a - b), np.array([0, 1, 2])),
+    ],
+)
+def test_categorical_distance_func_no_division_by_zero(
+    n_choices: int,
+    dist_func: Callable[[CategoricalChoiceType, CategoricalChoiceType], float],
+    observations: np.ndarray,
+) -> None:
+    """Test that no RuntimeWarning (divide by zero) is raised when the distance matrix
+    has rows that are all zeros, which can happen with single-choice categoricals or
+    degenerate distance functions.
+    """
+    choices = list(range(n_choices))
+    search_space = {"c": distributions.CategoricalDistribution(choices)}
+    parameters = _ParzenEstimatorParameters(
+        prior_weight=1.0,
+        consider_magic_clip=True,
+        consider_endpoints=False,
+        weights=default_weights,
+        multivariate=True,
+        categorical_distance_func={"c": dist_func},
+    )
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        mpe = _ParzenEstimator({"c": observations}, search_space, parameters)
+        samples = mpe.sample(np.random.RandomState(0), 10)
+
+    # Filter for division-by-zero RuntimeWarnings from parzen_estimator.
+    div_warnings = [
+        w
+        for w in record
+        if issubclass(w.category, RuntimeWarning) and "divide" in str(w.message).lower()
+    ]
+    assert len(div_warnings) == 0, f"Unexpected division-by-zero warnings: {div_warnings}"
+
+    # All sampled values must be valid choice indices.
+    for value in samples["c"]:
+        assert search_space["c"]._contains(value)
+
+
+def test_categorical_distance_func_normal_case_unchanged() -> None:
+    """Verify that the fix does not alter behavior for normal distance functions
+    where all rows in the distance matrix have a positive maximum.
+    """
+    choices = [0.0, 1.0, 2.0]
+    dist_func: Callable[[CategoricalChoiceType, CategoricalChoiceType], float] = lambda a, b: abs(
+        a - b
+    )
+    search_space = {"c": distributions.CategoricalDistribution(choices)}
+    parameters = _ParzenEstimatorParameters(
+        prior_weight=1.0,
+        consider_magic_clip=True,
+        consider_endpoints=False,
+        weights=default_weights,
+        multivariate=True,
+        categorical_distance_func={"c": dist_func},
+    )
+    observations = {"c": np.array([0, 1, 2, 0, 1])}
+
+    mpe = _ParzenEstimator(observations, search_space, parameters)
+    samples = mpe.sample(np.random.RandomState(42), 20)
+
+    # All sampled values must be valid choice indices.
+    for value in samples["c"]:
+        assert search_space["c"]._contains(value)
+
+    # With a proper distance function, the distribution should be non-uniform:
+    # observations near a choice should bias sampling toward that choice.
+    # We just verify sampling works and produces diverse results.
+    unique_values = set(int(v) for v in samples["c"])
+    assert len(unique_values) > 1, "Expected diverse samples from non-uniform distribution"
+
+
+def test_single_param_numerical_unaffected() -> None:
+    """Verify that single-parameter numerical search spaces are unaffected by the fix."""
+    search_space = {"a": distributions.FloatDistribution(-10.0, 10.0)}
+    parameters = _ParzenEstimatorParameters(
+        prior_weight=1.0,
+        consider_magic_clip=True,
+        consider_endpoints=False,
+        weights=default_weights,
+        multivariate=True,
+        categorical_distance_func={},
+    )
+    observations = {"a": np.array([1.0, -2.0, 3.5, 0.0])}
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        mpe = _ParzenEstimator(observations, search_space, parameters)
+        samples = mpe.sample(np.random.RandomState(0), 10)
+
+    div_warnings = [
+        w
+        for w in record
+        if issubclass(w.category, RuntimeWarning) and "divide" in str(w.message).lower()
+    ]
+    assert len(div_warnings) == 0
+
+    for value in samples["a"]:
+        assert search_space["a"]._contains(value)

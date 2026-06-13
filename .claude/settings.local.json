@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find tests:*)",
+      "Read(//home/**)",
+      "Bash(python -W error::RuntimeWarning -c \":*)",
+      "Bash(pip install:*)",
+      "Bash(python -c \"import colorlog; print\\(''ok''\\)\")",
+      "Bash(python -c \"import optuna; print\\(optuna.__version__\\)\")",
+      "Bash(pip list:*)",
+      "Bash(python -c \"import colorlog\")",
+      "Bash(python:*)"
+    ]
+  }
+}

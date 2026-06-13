@@ -156,7 +156,13 @@ class _ParzenEstimator:
             dist_func = parameters.categorical_distance_func[param_name]
             dists = np.array([[dist_func(choices[i], c) for c in choices] for i in used_indices])
             coef = np.log(n_kernels / parameters.prior_weight) * np.log(n_choices) / np.log(6)
-            cat_weights = np.exp(-((dists / np.max(dists, axis=1)[:, np.newaxis]) ** 2) * coef)
+            # Avoid division by zero when all distances from an observation are zero
+            # (e.g., single-choice categorical or degenerate distance function).
+            # In that case, treat all normalized distances as 0 so weights become uniform.
+            max_dists = np.max(dists, axis=1, keepdims=True)
+            safe_max = np.where(max_dists == 0, 1, max_dists)
+            normalized_dists = np.where(max_dists == 0, 0, dists / safe_max)
+            cat_weights = np.exp(-(normalized_dists**2) * coef)
             weights[: len(observed_indices)] = cat_weights[rev_indices]
         else:
             weights[np.arange(len(observed_indices)), observed_indices] += 1
